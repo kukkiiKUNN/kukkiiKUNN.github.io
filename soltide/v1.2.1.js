@@ -1,110 +1,3 @@
-// SOLTIDE Shader by Cookie. Sea-surface study inspired by Leonxlnx/Open Water.
-// The atmosphere, wave maps and time/weather controls are shared with SOLTIDE V1.2.
-const soltide121Water = `
-in vec3 wp;
-in vec2 gp;
-uniform sampler2D d0, d1, s0, s1, s2;
-uniform vec3 sizes;
-uniform float rough0, foamW, wind, bubbles, bscat, hs;
-uniform vec2 windDir;
-
-// Tiny gravity–capillary waves. Once a pixel spans a ripple its energy belongs
-// in the specular width, rather than an undersampled normal.
-vec2 rippleSlope(vec2 dir, float k, float amplitude, vec2 p, float phase, inout float resolved) {
-  float angle = k * dot(dir, p);
-  float span = fwidth(angle);
-  float visible = 1.0 - smoothstep(1.0, PI, span);
-  float slope = amplitude * visible;
-  resolved += 0.5 * slope * slope;
-  float omega = sqrt(9.81 * k + 0.000074 * k * k * k);
-  return dir * slope * cos(angle - time * omega + phase);
-}
-
-// Near the eye a pixel sees only a few sun-facing facets. The soft pulse has
-// unit mean; widening the footprint converges to the continuous reflection.
-float facetLight(vec2 p, float footprint, float gust) {
-  vec2 tile = p * 7.0;
-  vec2 id = floor(tile);
-  vec2 f = fract(tile) - 0.5;
-  vec2 centre = 0.23 * vec2(sin(hash(id + 1.7) * 6.28 + time * 2.6),
-                            cos(hash(id + 4.3) * 6.28 + time * 2.1));
-  vec2 d = f - centre;
-  float sparkle = exp(-dot(d, d) * 38.0) * (38.0 / PI);
-  return mix(1.0, sparkle, (1.0 - smoothstep(0.025, 0.14, footprint)) * (0.45 + 0.27 * gust));
-}
-
-void main() {
-  vec3 dv = wp - camPos;
-  float t = max(length(dv), 0.001);
-  vec3 rd = dv / t, V = -rd;
-  haze = 6e-5 + (hazeU - 6e-5) * rainK(camPos, rd);
-  vec4 A = texture(s0, gp / sizes.x), B = texture(s1, gp / sizes.y), C = texture(s2, gp / sizes.z);
-  vec2 across = vec2(-windDir.y, windDir.x);
-  vec2 p = vec2(dot(gp, windDir), dot(gp, across));
-  float footprint = max(length(dFdx(p)), length(dFdy(p)));
-  float gust = noise((p - vec2(wind * time * 0.6, 0.0)) * 0.046);
-  float crestHeight = smoothstep(-0.24 * hs, 0.38 * hs, wp.y);
-  float shortGain = mix(0.78, 1.26, 0.55 * gust + 0.45 * crestHeight);
-  vec2 slope = A.xy + B.xy + C.xy * shortGain;
-  vec2 variance = max(A.zw - A.xy * A.xy, 0.0) + max(B.zw - B.xy * B.xy, 0.0)
-                + max(C.zw - C.xy * C.xy, 0.0) * shortGain * shortGain;
-  float resolved = 0.0;
-  float amplitude = min(0.14, sqrt(rough0) * 0.9) * shortGain;
-  vec2 small = rippleSlope(vec2(0.96, 0.28), 32.0, amplitude, p, 3.0 * gust, resolved);
-  small += rippleSlope(vec2(0.60, -0.80), 53.0, amplitude * 0.72, p, 1.4 + 4.0 * gust, resolved);
-  slope += small.x * windDir + small.y * across;
-  if (cloud.w > 0.1 && t < 30.0) slope += ripples(gp) * (1.0 - t / 30.0);
-  vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
-  N = normalize(N + V * max(0.06 - dot(N, V), 0.0));
-  float F = fresnel(max(dot(N, V), 0.001));
-  float roughness = max(0.0008, rough0 - resolved) + variance.x + variance.y;
-  float sT = cloudT(wp, sunDir), mT = cloudT(wp, moonDir);
-  vec3 spec = (glint(N, V, sunDir, sunE * sT, roughness) * facetLight(p, footprint, gust)
-             + glint(N, V, moonDir, moonE * mT, roughness)) * expo;
-
-  float foamMass = texture(d0, gp / sizes.x).a + texture(d1, gp / sizes.y).a;
-  vec3 illumination = (sunE * sT * max(sunDir.y, 0.0) * (1.0 - fresnel(max(sunDir.y, 0.0)))
-                     + moonE * mT * max(moonDir.y, 0.0) + amb) * expo;
-  vec3 scatter = BBW + bubbles * (1.0 + 3.0 * min(foamMass, 1.0));
-  vec3 u = scatter / (AW + scatter);
-  vec3 body = (0.0949 * u + 0.0794 * u * u) * illumination / (NW * NW);
-  vec3 throughCrest = vec3(0.0);
-  if (sunDir.y > -0.03 && sT > 0.01) {
-    float phase = 0.85 * hg(dot(sunDir, refract(rd, N, 1.0 / NW)), 0.9) + 0.15 / (4.0 * PI);
-    throughCrest = sunE * sT * bscat * phase * exp(-(AW + bscat) * mix(7.0, 0.8, crestHeight))
-                 * (2.5 * expo / (NW * NW));
-  }
-  vec3 R = reflect(rd, N);
-  float skyFraction = smoothstep(-0.09, 0.015, R.y);
-  vec3 skyRay = normalize(vec3(R.x, max(R.y, 0.004), R.z));
-  vec4 cl = clouds(wp, skyRay);
-  vec3 env = skyAt(skyRay) * cl.a + cl.rgb + boltL(wp, skyRay, 1e9);
-  // A downward reflection meets a neighbouring wave face below the horizon.
-  env = mix(body + amb * expo * 0.018, env, skyFraction);
-  vec3 col = mix(body + throughCrest, env, F) + spec;
-
-  // Breakers leave a bright core and a lacy rim. Wind streaks follow existing foam.
-  float drift = time * wind * 0.035;
-  vec2 driftPos = p - vec2(drift, 0.0);
-  float ribbons = noise(driftPos * vec2(0.07, 0.88) + 1.6 * noise(driftPos * 0.11));
-  float field = fbm(driftPos * 1.55, 3);
-  float lace = 1.0 - smoothstep(0.025, 0.18, abs(field - 0.48));
-  float detail = 1.0 - smoothstep(0.08, 0.65, footprint);
-  float streak = smoothstep(13.0, 25.0, wind) * (ribbons - 0.5);
-  float density = foamMass * mix(0.85, 1.18, crestHeight) * (1.0 + 1.35 * streak);
-  float foam = smoothstep(0.52, 1.45, density)
-             + smoothstep(0.09, 0.85, density) * mix(0.24, lace * 0.73, detail);
-  foam = mix(clamp(foam, 0.0, 1.0), min(1.0, 1.3 * foamW), smoothstep(200.0, 2500.0, t));
-  vec3 foamLight = (sunE * sT * max(dot(N, sunDir), 0.0)
-                  + moonE * mT * max(dot(N, moonDir), 0.0) + amb) * (0.8 * expo / PI);
-  col = mix(col, max(col, foamLight), foam);
-  vec3 transmission = exp(-(SIG_AIR + haze) * t);
-  col = col * transmission + fogCol(rd) * (1.0 - transmission) + shafts(camPos, rd, t) + boltL(camPos, rd, t);
-  col = clamp(col, 0.0, 6e4);
-  if (enc > 0.5) col = pow(col / (1.0 + col), vec3(1.0 / 2.2)) + (hash(gl_FragCoord.xy + fract(time * 3.0)) - 0.5) / 255.0;
-  o = vec4(col, enc > 0.5 ? 1.0 : t);
-}`;
-
 const soltide121Card = {
   name: 'V1.2.1', dlg: 'dt121',
   sub: ['ソルタイド V1.2.1 · さざ波にほどける光', 'Soltide V1.2.1 · Light on the ripples'],
@@ -128,24 +21,59 @@ function createSoltide121Dialog() {
   const details = dialog.querySelector('[data-sec="info"].dsec');
   const status = [...details.querySelectorAll('dt')].find(label => label.textContent === '状態');
   status.nextElementSibling.textContent = '最新版。カードの「バージョン」で V1.2 と V1.1 にも切り替えられる。';
-  details.querySelector('h4').insertAdjacentHTML('beforebegin',
-    '<h4 data-en="New in V1.2.1">V1.2.1 の海</h4><ul class="feat">' +
-    '<li data-en="Nearby ripples catch individual highlights that merge toward the horizon.">手前のさざ波は個々に太陽を反射し、水平線へ向かうほど光の帯につながる。</li>' +
-    '<li data-en="In strong winds, foam trails downwind from breaking crests and thins into a lacy edge.">強風時は、砕けた波の泡が風下に伸び、薄いふちが網目状にほどける。</li>' +
-    '<li>水面表現の参考作品は Leonxlnx の <a href="https://github.com/Leonxlnx/open-water">Open Water</a>。</li></ul>');
-  const math = dialog.querySelector('[data-sec="math"].dsec .mgrid');
-  math.insertAdjacentHTML('afterbegin', '<div class="pc gp"><div class="pch"><b>さざ波と光の帯</b><span class="kind">物理＋近似</span></div>' +
-    '<pre class="box">波数 k = 32, 53 rad/m（波長 約20 cm・12 cm）\n角周波数 ω = √(9.81 k + 0.000074 k³)\n' +
-    '画素内の位相差が 1〜π rad になると、波面の細部を徐々に反射の広がりへ戻す。\n' +
-    '手前だけで反射光を細かな点に分ける。遠くでは面の平均の明るさに戻る。</pre></div>');
-  const note = '\n\n【V1.2.1 の水面】\n3段のFFT波の上に波長約20cmと12cmの短波を加え、風と波頭の高さで傾きを変えてください。画素より小さい波は反射の幅に戻し、手前の太陽反射は細かな光点、遠方は連続した光の帯にしてください。白波の密度がある場所に風下の泡の筋と薄い網目を出してください。';
-  dialog.querySelector('#q0121').append(note);
-  dialog.querySelector('#q4121').append(note);
+  const source = 'https://github.com/Leonxlnx/open-water/tree/3d1adaa1154f98e639a6c6e0f7c514bbeb0496b8/src';
+  const spectrum = 'Open Water の Elfouhaily スペクトルとうねりを、1,800 m・117 m・21 m・3.7 m の4段に分けて逆 FFT。格子は 256²・256²・128²・128²。';
+  const surface = '傾きとその分散から反射の幅を求め、波面の数に応じて太陽の輝点をサンプリング。空・雲の反射、水中からの光、波頭の透過光と泡を合成する。';
+  const foam = '波頭の圧縮から砕けた直後の泡と残留泡を別々に更新。強風時には風下へ流れて筋状に残る。';
+  const camera = '視点の下で約8 mの範囲の波の高さ・傾きを読み、カメラの高さと揺れに使う。';
+  const weather = 'SOLTIDE の晴れ・雨・嵐、0〜24時の太陽と月、雲、画質設定を使う。';
+  const headings = [...details.querySelectorAll('h4')];
+  headings[0].textContent = 'V1.2.1 の海と光';
+  headings[0].nextElementSibling.innerHTML = [spectrum,surface,foam,camera,weather].map(t => '<li>'+t+'</li>').join('');
+  headings[0].nextElementSibling.insertAdjacentHTML('beforeend', '<li>海と光の実装は <a href="'+source+'">Open Water / Leonxlnx</a>（<a href="soltide/open-water/LICENSE">MIT</a>）。</li>');
+  for (const li of details.querySelectorAll('.feat li')) {
+    if (li.textContent.startsWith('波：')) li.textContent = spectrum;
+    if (li.textContent.startsWith('水の色：')) li.textContent = surface;
+  }
+  const permission = [...details.querySelectorAll('dt')].find(el => el.textContent === '使ってOK');
+  permission.nextElementSibling.textContent = 'Open Water 部分は MIT ライセンス。再配布時は同梱の著作権表示と許諾文を含めてください。';
+  for (const card of dialog.querySelectorAll('.mgrid .pc')) {
+    const title = card.querySelector('b').textContent;
+    const text = {'波のスペクトル':spectrum,'波の形':'4段の Tessendorf FFT。波数 k の分散関係は ω² = 9.81 k + 0.000074 k³。','水面の光':surface,'白波・雨・稲妻':foam+' 雨滴がつくる波紋と稲妻の反射も海面に加える。'};
+    const pre = card.querySelector('pre');
+    if (text[title]) pre.textContent = text[title];
+    if (title.startsWith('カメラ')) pre.textContent = camera + ' 仕上げにはSOLTIDEの露出、TAA、ブルームを使う。';
+  }
+  dialog.querySelector('#q0121').textContent = [weather,spectrum,surface,foam,camera,'海と光は Open Water の同梱ソースをそのまま使い、時刻・雲・露出は SOLTIDE から渡してください。'].join('\n');
+  dialog.querySelector('#q3121').textContent = spectrum + '\n' + foam;
+  dialog.querySelector('#q4121').textContent = surface + '\nOpen Water の water.js・foam.js・ripples.js と照明ルックアップを使用してください。';
+  dialog.querySelector('#q6121').textContent = camera + '\nSOLTIDE の時刻・天候・画質とポスト処理を維持してください。';
   previous.after(dialog);
 }
 
-// Both FFT releases use the same runner. The copied page embeds the same
-// shader strings used by its preview, so it also works offline.
+function setupOpenWaterExport(host, copyText) {
+  const modules = openWaterModules();
+  const get = id => document.getElementById(id + '121');
+  const hostKeys = ['VS','SKY_FS','AIR_FS','TAA_FS','DOWN_FS','BLUR_FS','POST_FS'];
+  const hostShaders = Object.fromEntries(hostKeys.map(key => [key,host[key]]));
+  const wave = modules['ocean/ocean'], water = modules['ocean/water'];
+  const shaderText = (group, entries) => get(group).textContent = entries.map(([key, code]) => '// '+key+'\n'+code).join('\n\n');
+  const header = modules.gl.HEADER;
+  shaderText('tWave', ['SPECTRUM_FS','EVOLVE_FS','FFT_FS','ASSEMBLE_FS'].map(key => [key,header+wave[key]]).concat([['PROBE_FS',header+modules['ocean/probe'].PROBE_FS]]));
+  shaderText('tSea',[['Open Water · VS',header+water.VS],['Open Water · FS',header+water.FS]]);
+  shaderText('tSky',['SKY_FS','AIR_FS'].map(key => [key,host[key]]));
+  shaderText('tPost',['VS','TAA_FS','DOWN_FS','BLUR_FS','POST_FS'].map(key => [key,host[key]]));
+  const js = [openWaterModules.toString(), 'const hostShaders = '+JSON.stringify(hostShaders,null,2)+';',
+    runSoltide121.toString(), "if (!runSoltide121(document.getElementById('sea'), {mode:'look', ui:document.body, full:true}, hostShaders)) document.getElementById('unsupported').hidden = false;"].join('\n\n');
+  get('tJs').textContent = js;
+  const html = '<!doctype html>\n<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'+
+    '<title>SOLTIDE Shader V1.2.1</title><style>html,body{height:100%;margin:0;background:#000;overflow:hidden}body{position:relative}#sea{width:100vw;height:100vh;height:100dvh;display:block}</style>'+
+    '</head><body><canvas id="sea"></canvas><p hidden id="unsupported" style="position:absolute;inset:1rem;color:white">海の表示には WebGL 2 と浮動小数点の描画に対応したブラウザが必要です。</p><script>\n// SOLTIDE by Cookie · Open Water by Leonxlnx (MIT, license below)\n'+js.replace(/<\/script/gi,'<\\/script')+'\n</script></body></html>';
+  get('tideSize').textContent = '約 '+Math.round(new Blob([html]).size/1024)+' KB・外部通信なし';
+  get('copyAll2').addEventListener('click', event => copyText(html,null,event.currentTarget));
+  return () => html;
+}
+
 function setupSoltideFFTExport(version, shaders, runner, copyText) {
   const suffix = version === '1.2' ? '' : '121';
   const target = id => document.getElementById(id + suffix);
