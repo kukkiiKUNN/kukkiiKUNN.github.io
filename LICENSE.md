@@ -21,12 +21,13 @@
 
 [Open Water](https://github.com/Leonxlnx/open-water)（© Leonxlnx）。MIT ライセンスです（[soltide/open-water/LICENSE](soltide/open-water/LICENSE)）。1・2 は当てはまりません。
 
-## 4. アプリ（Zenith・KanaPrism）
+## 4. アプリと拡張機能（Zenith・KanaPrism・Pane）
 
-それぞれの配布ページの LICENSE.md を見てください。
+それぞれのライセンスを見てください。
 
 - Zenith：https://github.com/kukkiiKUNN/filepop/blob/main/LICENSE.md
 - KanaPrism：https://github.com/kukkiiKUNN/kanaprism/blob/main/LICENSE.md
+- Pane：ダウンロードした ZIP の中の LICENSE.txt（https://github.com/kukkiiKUNN/pane/releases/latest）
 
 ---
 
@@ -37,4 +38,4 @@
 1. **This website** (design, text, images and code): all rights reserved. Do not copy, reuse, redistribute, modify or use it for AI training without permission, except as noted in 2 and 3. Email me if you want to use it.
 2. **SOLTIDE Shader** (the HTML files offered under "Get": V1, V1.1, V1.2, V1.2.1): [Cookie License 1.0](licenses/cookie-license-1.0.md). Use, modify and share with credit to "Cookie" and a link to the license. No AI training and no commercial use without permission by email. The Open Water part inside V1.2.1 is under the MIT License (see 3).
 3. **soltide/open-water/**: [Open Water](https://github.com/Leonxlnx/open-water) © Leonxlnx, MIT License ([LICENSE](soltide/open-water/LICENSE)). 1 and 2 do not apply.
-4. **Apps** (Zenith, KanaPrism): see LICENSE.md in each app's repository.
+4. **Apps and extension** (Zenith, KanaPrism, Pane): see LICENSE.md in each app's repository, or LICENSE.txt inside the Pane ZIP.
